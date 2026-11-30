@@ -567,12 +567,13 @@ async function printDirect() {
     const canvas = await rasterizeReceipt();
     const r = await fetch("api/print", {
       method: "POST", headers: { "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(30000), // a stuck USB port must not freeze the button
       body: JSON.stringify({ printer: cfg.printer.name, image: canvas.toDataURL("image/png"), cut: !!cfg.printer.cut }),
     });
     if (r.status === 204) toast(`Sent to ${cfg.printer.name}`);
     else toast(`Print failed: ${(await r.text()).trim()}`, 6000);
   } catch (e) {
-    toast(`Print failed: ${e.message || e}`, 6000);
+    toast(e.name === "TimeoutError" ? "Print failed: the printer did not respond within 30 s" : `Print failed: ${e.message || e}`, 6000);
   } finally {
     btn.disabled = false;
   }
@@ -809,12 +810,12 @@ function toast(msg, ms = 3000) {
   $("#btnExport").addEventListener("click", exportSpec);
   $("#btnReset").addEventListener("click", () => {
     if (!confirm("Reset every setting to the default design? Your logo and sample data will be cleared.")) return;
-    adopt(null); buildPanel(); render(); toast("Design reset to defaults");
+    adopt(null); buildPanel(); render(); loadPrinters(); toast("Design reset to defaults");
   });
   $("#btnImport").addEventListener("click", () => $("#importFile").click());
   $("#importFile").addEventListener("change", async (e) => {
     const f = e.target.files[0]; if (!f) return;
-    try { adopt(JSON.parse(await f.text())); buildPanel(); render(); toast("Design imported"); }
+    try { adopt(JSON.parse(await f.text())); buildPanel(); render(); loadPrinters(); toast("Design imported"); }
     catch { toast("That file is not a valid design JSON"); }
     e.target.value = "";
   });

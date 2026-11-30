@@ -24,7 +24,34 @@ var (
 	procStartPagePrinter  = winspool.NewProc("StartPagePrinter")
 	procEndPagePrinter    = winspool.NewProc("EndPagePrinter")
 	procWritePrinter      = winspool.NewProc("WritePrinter")
+	procGetPrinter        = winspool.NewProc("GetPrinterW")
 )
+
+// printerInfo2 mirrors PRINTER_INFO_2W: 13 pointers followed by 8 DWORDs.
+type printerInfo2 struct {
+	ServerName, PrinterName, ShareName, PortName, DriverName, Comment, Location           *uint16
+	DevMode                                                                               uintptr
+	SepFile, PrintProcessor, Datatype, Parameters                                         *uint16
+	SecurityDescriptor                                                                    uintptr
+	Attributes, Priority, DefaultPriority, StartTime, UntilTime, Status, Jobs, AveragePPM uint32
+}
+
+// printerState reads status, attributes and queued job count. ok is false if
+// Windows can't report them; printing then proceeds as before.
+func printerState(h syscall.Handle) (status, attrs, jobs uint32, ok bool) {
+	var needed uint32
+	procGetPrinter.Call(uintptr(h), 2, 0, 0, uintptr(unsafe.Pointer(&needed)))
+	if needed == 0 {
+		return 0, 0, 0, false
+	}
+	buf := make([]byte, needed)
+	if r, _, _ := procGetPrinter.Call(uintptr(h), 2, uintptr(unsafe.Pointer(&buf[0])), uintptr(needed),
+		uintptr(unsafe.Pointer(&needed))); r == 0 {
+		return 0, 0, 0, false
+	}
+	info := (*printerInfo2)(unsafe.Pointer(&buf[0]))
+	return info.Status, info.Attributes, info.Jobs, true
+}
 
 const (
 	printerEnumLocal       = 0x2
@@ -95,6 +122,12 @@ func sendRaw(printer string, data []byte) error {
 		return fmt.Errorf("could not open printer %q: %v", printer, err)
 	}
 	defer procClosePrinter.Call(uintptr(h))
+
+	if status, attrs, jobs, ok := printerState(h); ok {
+		if p := printerProblem(status, attrs, jobs); p != "" {
+			return fmt.Errorf("%s: %s", printer, p)
+		}
+	}
 
 	doc := docInfo1{
 		DocName:  syscall.StringToUTF16Ptr("Receipt"),
