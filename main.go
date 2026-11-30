@@ -46,6 +46,8 @@ func main() {
 	mux.HandleFunc("/api/design", handleDesign)
 	mux.HandleFunc("/api/export", handleExport)
 	mux.HandleFunc("/api/open-exports", handleOpenExports)
+	mux.HandleFunc("/api/printers", handlePrinters)
+	mux.HandleFunc("/api/print", handlePrint)
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
