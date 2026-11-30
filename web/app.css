@@ -129,3 +129,4 @@ details.sec > summary input[type=checkbox] { margin: 0; }
   .paper.guides .r-sec::after { display: none !important; }
   .r-logo-placeholder { display: none !important; }
 }
+.printer-sel { font: inherit; padding: 5px 7px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); max-width: 200px; }

@@ -15,6 +15,8 @@ const DEFAULTS = {
     dpi: 203,
   },
   format: { currency: "د.ك", decimals: 3 },
+  // Direct printing (Windows): chosen printer, printable head width in mm, cut after printing.
+  printer: { name: "", headWidth: 72, cut: true },
   order: ["logo", "header", "separator", "servedBy", "orderNumber", "items", "totalRule",
           "total", "payment", "change", "customer", "footer", "orderRef", "dateLine"],
   sections: {
@@ -206,7 +208,8 @@ function render() {
     const hmm = paper.getBoundingClientRect().height / zoom() / pxPerMm();
     $("#stageInfo").textContent =
       `Paper ${p.paperWidth} mm · printable ${(p.paperWidth - p.padLeft - p.padRight).toFixed(1)} mm · ` +
-      `length ≈ ${hmm.toFixed(0)} mm · total ${amt(totals().total)} · change ${amt(totals().change)}`;
+      `length ≈ ${hmm.toFixed(0)} mm · total ${amt(totals().total)} · change ${amt(totals().change)}` +
+      edgeWarning();
   });
   scheduleSave();
 }
@@ -310,6 +313,10 @@ const PAGE_CONTROLS = [
   C.sub("Number format"),
   C.text("format.currency", "Currency symbol", false),
   C.num("format.decimals", "Decimals", 1, 0, 4),
+  C.sub("Direct printing"),
+  C.num("printer.headWidth", "Printable head width (mm)", 0.5, 40, 120),
+  C.check("printer.cut", "Cut paper after printing"),
+  C.hint("Most 80 mm printers print only the middle 72 mm (576 dots at 203 dpi)."),
 ];
 
 function fieldHTML(c) {
@@ -471,6 +478,104 @@ function printReceipt() {
   const hmm = Math.ceil(paper.getBoundingClientRect().height / zoom() / pxPerMm()) + 2;
   $("#print-page-style").textContent = `@page { size: ${cfg.page.paperWidth}mm ${hmm}mm; margin: 0; }`;
   window.print();
+}
+
+// ---------------------------------------------------------------------------
+// Direct printing (Windows): rasterise the receipt at printer dots and send it
+// to the Go server, which prints it as ESC/POS raster through the spooler.
+// ---------------------------------------------------------------------------
+function unprintableEdge() {
+  return Math.max(0, (cfg.page.paperWidth - cfg.printer.headWidth) / 2);
+}
+function edgeWarning() {
+  const edge = unprintableEdge();
+  if (cfg.page.padLeft >= edge && cfg.page.padRight >= edge) return "";
+  return ` · ⚠ margin narrower than the printer's unprintable edge (${+edge.toFixed(2)} mm)`;
+}
+
+let _cssText;
+async function rasterizeReceipt() {
+  const p = cfg.page, paper = $("#paper");
+  const ppm = pxPerMm(), dpm = p.dpi / 25.4;
+  const wPx = p.paperWidth * ppm;
+  const hPx = paper.getBoundingClientRect().height / zoom();
+  const fullW = Math.round(p.paperWidth * dpm), fullH = Math.ceil((hPx / ppm) * dpm);
+
+  if (_cssText == null) _cssText = await (await fetch("app.css")).text();
+  const clone = paper.cloneNode(true);
+  clone.classList.remove("guides", "thermal");
+  clone.style.boxShadow = "none";
+  clone.style.width = p.paperWidth + "mm";
+  clone.querySelectorAll(".r-logo-placeholder").forEach((el) => (el.style.visibility = "hidden"));
+  const wrap = document.createElement("div");
+  wrap.setAttribute("xmlns", "http://www.w3.org/1999/xhtml");
+  wrap.style.fontSize = getComputedStyle(document.body).fontSize;
+  wrap.style.background = "#fff";
+  const style = document.createElement("style");
+  style.textContent = _cssText;
+  wrap.append(style, clone);
+  const xhtml = new XMLSerializer().serializeToString(wrap);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${fullW}" height="${fullH}" viewBox="0 0 ${wPx} ${(fullH / dpm) * ppm}">` +
+    `<foreignObject x="0" y="0" width="100%" height="100%">${xhtml}</foreignObject></svg>`;
+
+  const img = new Image();
+  img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+  await img.decode();
+
+  const full = document.createElement("canvas");
+  full.width = fullW; full.height = fullH;
+  const fctx = full.getContext("2d");
+  fctx.fillStyle = "#fff"; fctx.fillRect(0, 0, fullW, fullH);
+  fctx.drawImage(img, 0, 0, fullW, fullH);
+
+  const headDots = Math.min(fullW, Math.round(cfg.printer.headWidth * dpm));
+  const offset = Math.round(unprintableEdge() * dpm);
+  const out = document.createElement("canvas");
+  out.width = headDots; out.height = fullH;
+  out.getContext("2d").drawImage(full, offset, 0, headDots, fullH, 0, 0, headDots, fullH);
+  return out;
+}
+
+async function loadPrinters() {
+  const sel = $("#printerSel"), btn = $("#btnPrintDirect");
+  let info = { supported: false, printers: [], default: "" };
+  try { info = await (await fetch("api/printers")).json(); } catch {}
+  if (!info.supported) {
+    sel.innerHTML = `<option>Windows only</option>`;
+    sel.disabled = btn.disabled = true;
+    sel.title = btn.title = "Direct printing is available on Windows only";
+    return;
+  }
+  if (!info.printers.length) {
+    sel.innerHTML = `<option value="">No printers found</option>`;
+    sel.title = info.error || "";
+    return;
+  }
+  if (!info.printers.includes(cfg.printer.name)) {
+    cfg.printer.name = info.printers.includes(info.default) ? info.default : info.printers[0];
+    scheduleSave();
+  }
+  sel.innerHTML = info.printers.map((n) =>
+    `<option value="${esc(n)}" ${n === cfg.printer.name ? "selected" : ""}>${esc(n)}</option>`).join("");
+}
+
+async function printDirect() {
+  if (!cfg.printer.name) { toast("Choose a printer first"); return; }
+  const btn = $("#btnPrintDirect");
+  btn.disabled = true;
+  try {
+    const canvas = await rasterizeReceipt();
+    const r = await fetch("api/print", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ printer: cfg.printer.name, image: canvas.toDataURL("image/png"), cut: !!cfg.printer.cut }),
+    });
+    if (r.status === 204) toast(`Sent to ${cfg.printer.name}`);
+    else toast(`Print failed: ${(await r.text()).trim()}`, 6000);
+  } catch (e) {
+    toast(`Print failed: ${e.message || e}`, 6000);
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -695,6 +800,9 @@ function toast(msg, ms = 3000) {
   $("#zoom").addEventListener("input", () => { applyZoom(); render(); });
   $("#showGuides").addEventListener("change", render);
   $("#btnPrint").addEventListener("click", printReceipt);
+  $("#btnPrintDirect").addEventListener("click", printDirect);
+  $("#printerSel").addEventListener("change", (e) => { cfg.printer.name = e.target.value; scheduleSave(); });
+  loadPrinters();
   $("#btnExport").addEventListener("click", exportSpec);
   $("#btnReset").addEventListener("click", () => {
     if (!confirm("Reset every setting to the default design? Your logo and sample data will be cleared.")) return;
