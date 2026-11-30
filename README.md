@@ -7,6 +7,7 @@ Double-click `ReceiptDesigner.exe`. A console window opens and the designer open
 
 - Your design autosaves to `receipt-design.json` next to the .exe.
 - **Export spec** writes `receipt-spec.md`, `receipt-design.json` and `logo.png` (rasterised at the exact print width in dots) to `exports/<date-time>/` next to the .exe.
+- **Print to printer** (Windows only) sends the receipt straight to the thermal printer chosen in the list next to it, as an ESC/POS image at the printer's exact dots — no print dialog, no driver scaling, and the receipt is exactly as long as its content. Set **Printable head width** (usually 72 mm on 80 mm printers) and **Cut paper after printing** under *Page & typography → Direct printing*. A warning appears if a margin is narrower than the printer's unprintable edge.
 - **Print / Save PDF** prints the preview at real size (choose your 80 mm printer, scale 100%, margins none), or saves it as a PDF to share for approval.
 - **Import JSON** loads a design that was exported earlier.
 

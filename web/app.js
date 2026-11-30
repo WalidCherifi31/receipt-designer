@@ -609,6 +609,7 @@ function buildSpec() {
   row("Left / right margin", `${mm(p.padLeft)} / ${mm(p.padRight)}`);
   row("Top margin (before first element)", mm(p.padTop));
   row("Bottom margin (after last element)", mm(p.padBottom));
+  row("Printable head width", mm(cfg.printer.headWidth));
   row("Receipt length with sample data", `≈ ${height.toFixed(1)} mm (grows with item count)`);
   row("Text direction", p.direction === "rtl" ? "Right-to-left (Arabic primary)" : "Left-to-right");
   row("Font family", `\`${p.fontFamily}\``);
@@ -730,7 +731,9 @@ function buildSpec() {
   L.push(`  written logically as \`<amount> <currency>\`, the currency appears visually to the left of the digits in RTL.`);
   L.push(`- Hidden elements (see section 2) must not be printed and take no space.`);
   L.push(`- Print at 100% scale (no "fit to page"); ${dots(p.paperWidth)} dots across at ${p.dpi} dpi.`);
-  L.push(`- Feed and cut after the bottom margin.`, ``);
+  L.push(`- Feed and cut after the bottom margin.`);
+  L.push(`- Direct printing sends the receipt as an ESC/POS raster image (GS v 0) ${dots(cfg.printer.headWidth)} dots wide,`);
+  L.push(`  cropped ${mm(unprintableEdge())} from each paper edge, then feeds and ${cfg.printer.cut ? "cuts" : "does not cut"}.`, ``);
   L.push(`## 6. Machine-readable design`, ``, "```json", JSON.stringify({ ...cfg, sections: { ...cfg.sections, logo: { ...cfg.sections.logo, src: cfg.sections.logo.src ? "<see logo file>" : "" } } }, null, 2), "```", ``);
   return L.join("\n");
 }
